@@ -423,6 +423,47 @@ repos:
 Exit `1` stops the commit because records merged in silence; exit `4` stops it because the identity
 does not close.
 
+### Running it as a GitHub Action
+
+`action.yml` is in the repository root. It runs the module from its own tree, so there is no install
+step, no `setup-python`, and no dependency to resolve: the only thing it needs is a `python3` (or
+`python`) on the runner.
+
+```yaml
+- uses: alexisromtz-lab/ingest-conservation-guard@<40-char-sha>   # pin a commit, not a branch
+  with:
+    receipt: migraciones/clientes.csv
+    clave: telefono:digitos:ultimos10
+```
+
+Every input is the CLI option of the same name; the four demo cases are called through `caso`:
+
+| input | CLI | meaning |
+|---|---|---|
+| `caso` | positional | `pacientes` · `sku` · `sku-completa` · `ruptura` · `todos` |
+| `receipt` | `--receipt` | export to audit; CSV or JSON by extension |
+| `clave` | `--clave` | destination key `CAMPO[:TRANS...]`, required with `receipt` |
+| `crudo` | `--crudo` | key before normalisation; splits projection loss from repeated rows |
+| `validar` | `--validar` | boolean column; false rows count as rejections |
+| `sin-claves` | `--sin-claves` | omit colliding key values from the receipt |
+| `export` | `--export` | write the image as CSV and digest its bytes |
+| `json` | `--json` | deterministic JSON receipt instead of the table |
+
+The step exits with the verdict, so a non-zero code fails the job — and the same number is published
+as `outputs.exit-code` for a job that has to branch on it instead:
+
+```yaml
+- id: guard
+  continue-on-error: true          # a composite step fails the job on any non-zero exit
+  uses: alexisromtz-lab/ingest-conservation-guard@<40-char-sha>
+  with:
+    receipt: migraciones/clientes.csv
+    clave: telefono:digitos:ultimos10
+- run: test "${{ steps.guard.outputs.exit-code }}" = "0"
+```
+
+`0` CONSERVADO · `1` COLISION_SILENCIOSA · `2` NO_MEDIDO · `4` RUPTURA_CONSERVACION.
+
 ## Version notes
 
 `0.4.0` adds `--receipt` (the migration certificate above, with SHA-256 of both ends and the split

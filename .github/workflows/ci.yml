@@ -35,6 +35,53 @@ jobs:
           if python -m ingest_conservation_guard ruptura; then exit 1; else
             rc=$?; test "$rc" -eq 4 || { echo "RC $rc, se esperaba 4"; exit 1; }; fi
 
+  action-surface:
+    # The action claims to ship with no install step and no setup-python: it runs the
+    # module from its own tree. If that stops being true, this job fails here instead
+    # of in a client's pipeline. Each code runs as its own step because a composite
+    # step fails the job on any non-zero exit -- which is the point of a guard -- so
+    # the assertion reads outputs and outcomes instead of step success.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: conservado
+        continue-on-error: true
+        uses: ./
+        with:
+          caso: sku-completa
+
+      - id: fusion
+        continue-on-error: true
+        uses: ./
+        with:
+          caso: sku
+
+      - id: ruptura
+        continue-on-error: true
+        uses: ./
+        with:
+          caso: ruptura
+
+      - id: vacio
+        continue-on-error: true
+        uses: ./
+        with:
+          receipt: tests/fixtures/export-vacio.csv
+          clave: telefono:digitos:ultimos10
+
+      - name: assert every code reached the job
+        run: |
+          test "${{ steps.conservado.outputs.exit-code }}" = "0"
+          test "${{ steps.conservado.outcome }}" = "success"
+          test "${{ steps.fusion.outputs.exit-code }}" = "1"
+          test "${{ steps.fusion.outcome }}" = "failure"
+          test "${{ steps.ruptura.outputs.exit-code }}" = "4"
+          test "${{ steps.ruptura.outcome }}" = "failure"
+          test "${{ steps.vacio.outputs.exit-code }}" = "2"
+          test "${{ steps.vacio.outcome }}" = "failure"
+          echo "0/1/2/4 reached by the action itself, with no install and no setup-python."
+
   replay-censo:
     # The pin is only worth what its reader can refuse. This job fetches the
     # export the census names, checks its SHA-256 before measuring anything, and

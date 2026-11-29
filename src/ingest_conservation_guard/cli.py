@@ -39,7 +39,13 @@ def _uno(nombre: str) -> dict[str, Any]:
     return d
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parser() -> argparse.ArgumentParser:
+    """The single declaration of the command surface.
+
+    ``action.yml`` is a second surface over the same flags, and
+    ``tests/test_action.py`` compares both against this parser: a flag named in the
+    action but absent here fails the suite instead of failing in a client's CI.
+    """
     p = argparse.ArgumentParser(prog="ingest-conservation-guard", description=__doc__)
     p.add_argument("caso", nargs="?", default="todos", choices=[*CASOS, "todos"])
     p.add_argument("--json", action="store_true", help="salida JSON determinista")
@@ -56,6 +62,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--export", metavar="ARCHIVO", type=pathlib.Path,
                    help="escribe la imagen como CSV y digiere sus bytes: sin esto ningun "
                         "acto posterior puede citar esta salida")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = _parser()
     args = p.parse_args(argv)
 
     if args.receipt:
