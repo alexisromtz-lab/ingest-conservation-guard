@@ -13,7 +13,12 @@ jobs:
       matrix:
         python: ["3.11", "3.12", "3.13"]
     steps:
+      # Full history: tests/test_pin_alcanzable.py asks whether the SHA the README
+      # publishes is an ancestor of HEAD, and a depth-1 clone cannot tell "not an
+      # ancestor" from "not fetched" -- the test fails there rather than pass.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
