@@ -1,0 +1,98 @@
+name: ingest-conservation-guard
+description: >
+  Gate a data migration or ingest on bucket conservation:
+  dominio == imagen + rechazos + sin_clave + colisiones. Fails the job when records
+  merged in silence (1), nothing was measured (2), or the identity does not close (4).
+
+branding:
+  icon: shield
+  color: purple
+
+inputs:
+  caso:
+    description: >
+      Demo case to run when no receipt is given: pacientes | sku | sku-completa | ruptura | todos.
+    required: false
+    default: todos
+  receipt:
+    description: >
+      CSV or JSON file to audit (CSV chosen by extension). When set, caso is ignored.
+    required: false
+    default: ""
+  clave:
+    description: >
+      Destination key as CAMPO[:TRANS...], for example telefono:digitos:ultimos10.
+      Required with receipt: which projection is audited must be declared.
+    required: false
+    default: ""
+  crudo:
+    description: >
+      Key BEFORE normalisation. Supplying it splits collisions by projection from
+      rows that were already repeated.
+    required: false
+    default: ""
+  validar:
+    description: Boolean column; rows where it is false count as rejections.
+    required: false
+    default: ""
+  sin-claves:
+    description: Omit the colliding key values from the receipt (personal data).
+    required: false
+    default: "false"
+  export:
+    description: >
+      Write the image as CSV and digest its bytes, so a later act can cite this output.
+    required: false
+    default: ""
+  json:
+    description: Print the receipt as deterministic JSON instead of the table.
+    required: false
+    default: "true"
+
+outputs:
+  exit-code:
+    description: >
+      0 CONSERVADO · 1 COLISION_SILENCIOSA · 2 NO_MEDIDO · 4 RUPTURA_CONSERVACION.
+      Any non-zero value also fails this step: a guard that always passes is not a guard.
+    value: ${{ steps.audit.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - name: audit
+      id: audit
+      shell: bash
+      env:
+        # Zero dependencies: the module runs from this action's own tree, so no
+        # install step and no flags other than the guard's own appear in this file.
+        PYTHONPATH: ${{ github.action_path }}/src
+        IN_CASO: ${{ inputs.caso }}
+        IN_RECEIPT: ${{ inputs.receipt }}
+        IN_CLAVE: ${{ inputs.clave }}
+        IN_CRUDO: ${{ inputs.crudo }}
+        IN_VALIDAR: ${{ inputs.validar }}
+        IN_SIN_CLAVES: ${{ inputs.sin-claves }}
+        IN_EXPORT: ${{ inputs.export }}
+        IN_JSON: ${{ inputs.json }}
+      run: |
+        args=()
+        if [ -n "${IN_RECEIPT}" ]; then
+          args+=(--receipt "${IN_RECEIPT}")
+          if [ -n "${IN_CLAVE}" ]; then args+=(--clave "${IN_CLAVE}"); fi
+        else
+          args+=("${IN_CASO}")
+        fi
+        if [ -n "${IN_CRUDO}" ]; then args+=(--crudo "${IN_CRUDO}"); fi
+        if [ -n "${IN_VALIDAR}" ]; then args+=(--validar "${IN_VALIDAR}"); fi
+        if [ "${IN_SIN_CLAVES}" = "true" ]; then args+=(--sin-claves); fi
+        if [ -n "${IN_EXPORT}" ]; then args+=(--export "${IN_EXPORT}"); fi
+        if [ "${IN_JSON}" = "true" ]; then args+=(--json); fi
+
+        set +e
+        py=python3
+        command -v "${py}" >/dev/null 2>&1 || py=python
+        "${py}" -m ingest_conservation_guard "${args[@]}"
+        rc=$?
+        set -e
+        echo "exit-code=${rc}" >> "${GITHUB_OUTPUT}"
+        exit "${rc}"
