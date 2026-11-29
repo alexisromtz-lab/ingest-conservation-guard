@@ -430,7 +430,7 @@ step, no `setup-python`, and no dependency to resolve: the only thing it needs i
 `python`) on the runner.
 
 ```yaml
-- uses: alexisromtz-lab/ingest-conservation-guard@<40-char-sha>   # pin a commit, not a branch
+- uses: alexisromtz-lab/ingest-conservation-guard@1fba1b93f68042a50c7b4a6b04ced074f7b98045   # pin a commit, not a branch
   with:
     receipt: migraciones/clientes.csv
     clave: telefono:digitos:ultimos10
@@ -455,7 +455,7 @@ as `outputs.exit-code` for a job that has to branch on it instead:
 ```yaml
 - id: guard
   continue-on-error: true          # a composite step fails the job on any non-zero exit
-  uses: alexisromtz-lab/ingest-conservation-guard@<40-char-sha>
+  uses: alexisromtz-lab/ingest-conservation-guard@1fba1b93f68042a50c7b4a6b04ced074f7b98045
   with:
     receipt: migraciones/clientes.csv
     clave: telefono:digitos:ultimos10
