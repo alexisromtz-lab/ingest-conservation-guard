@@ -420,6 +420,13 @@ repos:
                "--crudo", "telefono", "--json"]
 ```
 
+Each release carries `SHA256SUMS.txt` beside the wheel and the sdist, so the bytes can be checked
+before they are run — no clone and no tool of ours:
+
+```console
+gh release download v0.5.0 --repo alexisromtz-lab/ingest-conservation-guard && shasum -a 256 -c SHA256SUMS.txt
+```
+
 Exit `1` stops the commit because records merged in silence; exit `4` stops it because the identity
 does not close.
 
