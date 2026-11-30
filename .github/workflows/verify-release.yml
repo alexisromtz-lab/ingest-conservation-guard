@@ -1,0 +1,149 @@
+# A release manifest is a second source of the same bytes, and a second source is worth only
+# what a reader can refuse. v0.5.0 shipped SHA256SUMS.txt with nothing in this repository
+# reading it: a swapped asset would have left every surface agreeing with itself. This job is
+# the reader.
+#
+# This wheel is not byte-reproducible -- two builds of the same tree differ in the zip
+# container -- so the attestation is over the payload: the sorted (path, sha256) list inside
+# the wheel, compared against a rebuild from the tag's own tree. That is the question a
+# consumer asks: is this artifact the code of that tag? Measured when this job was written:
+# the published 0.5.0 wheel and a rebuild under the declared toolchain share the file set and
+# every per-file sha256, and only the container bytes differ.
+#
+# The subject is discovered, not remembered: every run asks the API for the newest published
+# release. `TAG` pins an older one when it has to be re-attested.
+name: verify-release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"   # the published bytes age too, not only the code
+
+permissions:
+  contents: read
+
+jobs:
+  verify-release-attestation:
+    runs-on: ubuntu-latest
+    env:
+      # Empty = the newest published release, discovered below.
+      TAG: ""
+      # Declared toolchain: the payload digest includes dist-info/METADATA, which a future
+      # setuptools may emit differently for the same source. Moving these pins is a decision
+      # that gets measured, not a side effect of a resolver.
+      SETUPTOOLS: "84.2.1"
+      WHEEL: "0.48.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0      # the tag's tree, not just the commit that triggered the run
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve the release under attestation
+        run: |
+          if [ -n "${TAG}" ]; then
+            resolved="${TAG}"
+            echo "subject pinned by the workflow: ${resolved}"
+          else
+            api="${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/releases/latest"
+            resolved="$(curl -fsSL -H "Accept: application/vnd.github+json" "${api}" \
+              | python -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])')"
+            echo "subject discovered as the newest published release: ${resolved}"
+          fi
+          # An unanswered question must stop the job, not pass it.
+          case "${resolved}" in
+            ""|null|None)
+              echo "no release to attest: the API answered '${resolved}'" >&2
+              exit 1
+              ;;
+          esac
+          echo "EFFECTIVE_TAG=${resolved}" >> "${GITHUB_ENV}"
+
+      - name: Download the assets from the public URL a client would use
+        run: |
+          dir="${RUNNER_TEMP}/release"
+          base="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${EFFECTIVE_TAG}"
+          rm -rf "${dir}"
+          mkdir -p "${dir}"
+          # Every failure is named: a `curl` that 404s leaves no file, and the rest of the
+          # block would read that absence as an empty manifest and pass.
+          curl -fsSL -o "${dir}/SHA256SUMS.txt" "${base}/SHA256SUMS.txt" \
+            || { echo "no manifest at ${base}/SHA256SUMS.txt" >&2; exit 1; }
+          lines="$(grep -c . "${dir}/SHA256SUMS.txt" || true)"
+          if [ "${lines:-0}" -lt 1 ]; then
+            echo "the manifest names no file: an empty manifest checks itself" >&2
+            exit 1
+          fi
+          # A manifest naming artifacts of another version would verify against itself and
+          # say nothing about the tag under attestation.
+          version="${EFFECTIVE_TAG#v}"
+          while read -r _digest asset; do
+            [ -n "${asset}" ] || continue
+            case "${asset}" in
+              *"${version}"*) ;;
+              *) echo "asset ${asset} does not carry version ${version}" >&2; exit 1 ;;
+            esac
+            curl -fsSL -o "${dir}/${asset}" "${base}/${asset}" \
+              || { echo "asset ${asset} is not downloadable at ${base}" >&2; exit 1; }
+          done < "${dir}/SHA256SUMS.txt"
+          ls -l "${dir}"
+
+      - name: Check every downloaded byte against the manifest
+        run: |
+          cd "${RUNNER_TEMP}/release"
+          if command -v sha256sum >/dev/null; then sha256sum -c SHA256SUMS.txt
+          else shasum -a 256 -c SHA256SUMS.txt; fi
+
+      - name: Rebuild the wheel from the tag's own tree
+        run: |
+          python -m pip install --quiet "setuptools==${SETUPTOOLS}" "wheel==${WHEEL}" build
+          git worktree add --detach "${RUNNER_TEMP}/tag-tree" "${EFFECTIVE_TAG}"
+          cd "${RUNNER_TEMP}/tag-tree"
+          export SOURCE_DATE_EPOCH="$(git -C "${GITHUB_WORKSPACE}" log -1 --format=%ct "${EFFECTIVE_TAG}")"
+          python -m build --wheel --no-isolation --outdir "${RUNNER_TEMP}/rebuilt" .
+
+      - name: Attest that the rebuilt payload equals the published payload
+        run: |
+          manifest="${RUNNER_TEMP}/release/SHA256SUMS.txt"
+          wheel="$(awk '$2 ~ /\.whl$/ {print $2}' "${manifest}")"
+          declared="$(printf '%s\n' "${wheel}" | grep -c . || true)"
+          # One run rebuilds one wheel, so a manifest naming two would let the comparison
+          # pick whichever line came first and stay green over an unattested artifact.
+          if [ "${declared}" -ne 1 ]; then
+            echo "one release, one wheel: the manifest lists ${declared}" >&2
+            exit 1
+          fi
+          # An empty rebuild directory globs to itself, and the traceback that follows
+          # names a missing file rather than the missing wheel.
+          rebuilt="$(printf '%s\n' "${RUNNER_TEMP}/rebuilt/"*.whl)"
+          if [ ! -f "${rebuilt}" ]; then
+            echo "no rebuilt wheel to attest in ${RUNNER_TEMP}/rebuilt" >&2
+            exit 1
+          fi
+          python - "${RUNNER_TEMP}/release/${wheel}" "${rebuilt}" <<'PY'
+          import hashlib, sys, zipfile
+
+          def payload(path):
+              with zipfile.ZipFile(path) as z:
+                  names = sorted(z.namelist())
+                  if not names:
+                      sys.exit(f"the wheel has no files: {path}")
+                  h = hashlib.sha256()
+                  for n in names:
+                      h.update(n.encode("utf-8") + b"\0")
+                      h.update(hashlib.sha256(z.read(n)).digest())
+                  return h.hexdigest(), len(names)
+
+          published, npublished = payload(sys.argv[1])
+          rebuilt, nrebuilt = payload(sys.argv[2])
+          print(f"subject    {__import__('os').environ['EFFECTIVE_TAG']}")
+          print(f"published  {published}  files={npublished}")
+          print(f"rebuilt    {rebuilt}  files={nrebuilt}")
+          if published != rebuilt:
+              raise SystemExit("payload differs: the release is not the tree of the tag")
+          PY

@@ -430,6 +430,19 @@ gh release download v0.5.0 --repo alexisromtz-lab/ingest-conservation-guard && s
 Exit `1` stops the commit because records merged in silence; exit `4` stops it because the identity
 does not close.
 
+That manifest is not a claim nobody reads: `verify-release.yml` runs on every push, every pull
+request and weekly, discovers the newest published release, downloads what the manifest names,
+checks the digests, rebuilds the wheel from the tree of the tag itself, and attests that the two
+payloads are the same files with the same bytes. A release whose assets drift from its tag turns
+that job red without anyone remembering to look.
+
+The attestation is at the payload, not the container. This wheel is not byte-reproducible: two
+builds of the same tree produce a different zip envelope, so a comparison of whole-file digests
+could never go green and would be turned off within a week. The job therefore compares a `sha256`
+over the sorted name-and-content digest of every member. The boundary is declared, not hidden: the
+toolchain (`setuptools` and `wheel`) is pinned in the job, because a different build backend can
+rewrite `dist-info/METADATA` and move the digest.
+
 ### Running it as a GitHub Action
 
 `action.yml` is in the repository root. It runs the module from its own tree, so there is no install
